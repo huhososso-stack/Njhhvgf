@@ -1,0 +1,271 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Criar projeto
+        run: |
+          mkdir -p $(dirname settings.gradle.kts)
+          cat > settings.gradle.kts <<'EOF_FILE'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "FFOtimizador"
+          include(":app")
+          EOF_FILE
+          mkdir -p $(dirname build.gradle.kts)
+          cat > build.gradle.kts <<'EOF_FILE'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF_FILE
+          mkdir -p $(dirname gradle.properties)
+          cat > gradle.properties <<'EOF_FILE'
+          org.gradle.jvmargs=-Xmx2g
+          android.useAndroidX=false
+          kotlin.code.style=official
+          EOF_FILE
+          mkdir -p $(dirname app/build.gradle.kts)
+          cat > app/build.gradle.kts <<'EOF_FILE'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.otimizador.ff"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.otimizador.ff"
+                  minSdk = 24
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          EOF_FILE
+          mkdir -p $(dirname app/src/main/AndroidManifest.xml)
+          cat > app/src/main/AndroidManifest.xml <<'EOF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+              <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+              <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+              <application
+                  android:label="FF Otimizador"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF_FILE
+          mkdir -p $(dirname app/src/main/java/com/otimizador/ff/MainActivity.kt)
+          cat > app/src/main/java/com/otimizador/ff/MainActivity.kt <<'EOF_FILE'
+          package com.otimizador.ff
+
+          import android.app.Activity
+          import android.app.ActivityManager
+          import android.app.AlertDialog
+          import android.app.NotificationManager
+          import android.content.Intent
+          import android.content.IntentFilter
+          import android.content.pm.ApplicationInfo
+          import android.graphics.Color
+          import android.net.Uri
+          import android.os.BatteryManager
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.view.Gravity
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.TextView
+          import android.widget.Toast
+
+          class MainActivity : Activity() {
+
+              private val games = listOf("com.dts.freefiremax", "com.dts.freefireth")
+              private lateinit var info: TextView
+              private val pkgCmd get() = "adb shell pm grant $packageName android.permission.WRITE_SECURE_SETTINGS"
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(40, 60, 40, 40)
+                      setBackgroundColor(Color.parseColor("#12121A"))
+                  }
+                  val scroll = ScrollView(this).apply { addView(root) }
+                  setContentView(scroll)
+
+                  root.addView(text("🔥 FF Otimizador", 26f, Color.WHITE, true))
+                  info = text("", 14f, Color.parseColor("#B0B0C0"), false)
+                  root.addView(info)
+
+                  root.addView(section("MODO JOGO"))
+                  root.addView(btn("🚀 ATIVAR MODO JOGO (tudo de uma vez)") { gameMode() })
+
+                  root.addView(section("MEMÓRIA"))
+                  root.addView(btn("🧹 Limpar RAM / apps em segundo plano") { boostRam() })
+
+                  root.addView(section("GRÁFICO DO SISTEMA (animações)"))
+                  root.addView(btn("⚡ Baixo (animações OFF - mais liso)") { setAnim(0f) })
+                  root.addView(btn("⚖️ Médio (animações 0.5x)") { setAnim(0.5f) })
+                  root.addView(btn("🎨 Normal (animações 1x)") { setAnim(1f) })
+
+                  root.addView(section("OUTROS"))
+                  root.addView(btn("🔕 Não perturbe LIGADO") { dnd(true) })
+                  root.addView(btn("🔔 Não perturbe DESLIGADO") { dnd(false) })
+                  root.addView(btn("🎮 Abrir Free Fire") { launchGame() })
+                  root.addView(btn("🛠 Opções do desenvolvedor (limitar processos / GPU)") { devOptions() })
+                  root.addView(btn("🗑 Limpar cache do Free Fire (tela do app)") { gameSettings() })
+                  root.addView(btn("📋 Dicas de gráfico dentro do Free Fire") { tips() })
+
+                  refreshInfo()
+              }
+
+              override fun onResume() { super.onResume(); refreshInfo() }
+
+              // ---------- UI helpers ----------
+              private fun text(t: String, size: Float, color: Int, bold: Boolean) = TextView(this).apply {
+                  this.text = t; textSize = size; setTextColor(color)
+                  if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+                  setPadding(0, 10, 0, 10)
+              }
+              private fun section(t: String) = text(t, 12f, Color.parseColor("#FF7A00"), true).apply { setPadding(0, 40, 0, 6) }
+              private fun btn(t: String, onClick: () -> Unit) = Button(this).apply {
+                  text = t; isAllCaps = false; gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                  setTextColor(Color.WHITE); setBackgroundColor(Color.parseColor("#262636"))
+                  setOnClickListener { onClick() }
+                  layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 12 }
+              }
+              private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+
+              // ---------- Info ----------
+              private fun availMb(): Long {
+                  val mi = ActivityManager.MemoryInfo()
+                  (getSystemService(ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(mi)
+                  return mi.availMem / 1048576
+              }
+              private fun refreshInfo() {
+                  val mi = ActivityManager.MemoryInfo()
+                  (getSystemService(ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(mi)
+                  val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                  val temp = (b?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10.0
+                  val lvl = b?.getIntExtra(BatteryManager.EXTRA_LEVEL, 0) ?: 0
+                  info.text = "RAM livre: ${mi.availMem / 1048576} MB de ${mi.totalMem / 1048576} MB\n" +
+                      "Bateria: $lvl%  |  Temperatura: $temp °C\n" +
+                      "Aparelho: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}"
+              }
+
+              // ---------- Ações ----------
+              private fun boostRam(): String {
+                  val before = availMb()
+                  val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+                  var n = 0
+                  for (a in packageManager.getInstalledApplications(0)) {
+                      val system = (a.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                      if (!system && a.packageName != packageName && !a.packageName.startsWith("com.dts.freefire")) {
+                          am.killBackgroundProcesses(a.packageName); n++
+                      }
+                  }
+                  Thread.sleep(600)
+                  val freed = availMb() - before
+                  val msg = "$n apps encerrados. RAM liberada: ~${if (freed < 0) 0 else freed} MB"
+                  toast(msg); refreshInfo(); return msg
+              }
+
+              private fun setAnim(scale: Float): Boolean {
+                  return try {
+                      listOf(Settings.Global.ANIMATOR_DURATION_SCALE,
+                          Settings.Global.TRANSITION_ANIMATION_SCALE,
+                          Settings.Global.WINDOW_ANIMATION_SCALE).forEach {
+                          Settings.Global.putString(contentResolver, it, scale.toString())
+                      }
+                      toast("Animações em ${scale}x"); true
+                  } catch (e: SecurityException) {
+                      AlertDialog.Builder(this)
+                          .setTitle("Permissão necessária")
+                          .setMessage("Para mudar as animações, conecte o celular no PC com Depuração USB e rode UMA vez:\n\n$pkgCmd")
+                          .setPositiveButton("OK", null).show()
+                      false
+                  }
+              }
+
+              private fun dnd(on: Boolean) {
+                  val nm = getSystemService(NotificationManager::class.java)
+                  if (!nm.isNotificationPolicyAccessGranted) {
+                      toast("Ative o acesso 'Não perturbe' para este app")
+                      startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)); return
+                  }
+                  nm.setInterruptionFilter(
+                      if (on) NotificationManager.INTERRUPTION_FILTER_NONE else NotificationManager.INTERRUPTION_FILTER_ALL)
+                  toast(if (on) "Não perturbe ligado" else "Não perturbe desligado")
+              }
+
+              private fun gamePkg(): String? = games.firstOrNull { packageManager.getLaunchIntentForPackage(it) != null }
+
+              private fun launchGame() {
+                  val p = gamePkg() ?: return toast("Free Fire não encontrado")
+                  startActivity(packageManager.getLaunchIntentForPackage(p))
+              }
+
+              private fun gameMode() {
+                  val r = boostRam()
+                  setAnim(0f)
+                  dnd(true)
+                  toast(r)
+                  launchGame()
+              }
+
+              private fun devOptions() {
+                  try { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
+                  catch (e: Exception) { toast("Ative as Opções do desenvolvedor (toque 7x no Número da versão)") }
+              }
+
+              private fun gameSettings() {
+                  val p = gamePkg() ?: return toast("Free Fire não encontrado")
+                  startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$p")))
+              }
+
+              private fun tips() {
+                  AlertDialog.Builder(this).setTitle("Free Fire: configurações para mais FPS")
+                      .setMessage(
+                          "Dentro do jogo (Configurações > Gráficos):\n\n" +
+                          "• Gráficos: Suave\n• Taxa de quadros: Alta / Extrema (se disponível)\n" +
+                          "• Sombras: Desligado\n• Anti-aliasing: Desligado\n\n" +
+                          "No celular:\n• Desative o Economizador de bateria\n" +
+                          "• Deixe o aparelho frio (calor reduz FPS)\n• Feche apps antes de jogar\n" +
+                          "• Deixe 2-3 GB de armazenamento livre")
+                      .setPositiveButton("OK", null).show()
+              }
+          }
+          EOF_FILE
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+      - run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FF-Otimizador-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
