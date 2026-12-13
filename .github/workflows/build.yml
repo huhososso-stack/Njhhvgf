@@ -5,7 +5,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: unzip -o "replay-clip-android (1).zip"
+      - run: unzip -o cold-clipador.zip
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
